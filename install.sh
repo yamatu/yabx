@@ -796,7 +796,28 @@ WantedBy=multi-user.target
 EOF
 
   systemctl daemon-reload
-  systemctl enable V2bX >/dev/null 2>&1 || true
+  # Both units listen on the same ports, so only one mode may start on boot.
+  # Older installers enabled V2bX on every update even in multi process mode,
+  # which is undone here as well.
+  if multi_mode_active "$NODES_DIR"; then
+    systemctl disable --now V2bX >/dev/null 2>&1 || true
+    log_info "Multi process mode: V2bX.service is disabled, v2bx@<node> instances start on boot"
+  else
+    systemctl enable V2bX >/dev/null 2>&1 || true
+  fi
+}
+
+# The host is in multi process mode when at least one instance is running or
+# enabled, the same rule the v2bx menu uses.
+multi_mode_active() {
+  local name
+  while IFS= read -r name; do
+    [[ -z "$name" ]] && continue
+    if systemctl is-active --quiet "v2bx@${name}" || systemctl is-enabled --quiet "v2bx@${name}"; then
+      return 0
+    fi
+  done < <(installed_instance_names "$1")
+  return 1
 }
 
 # The instance names of the multi process configs in NODES_DIR.
@@ -855,32 +876,24 @@ main() {
   install_manager_scripts "$script_ref"
   install_service
 
-  # Multi process mode: restart every instance that is running, and never start
-  # the single process unit. Starting V2bX as well would run the same nodes
-  # twice and fail on the ports that are already bound.
-  local instances=()
+  # Multi process mode: restart every instance that is running or enabled, and
+  # never start the single process unit. Starting V2bX as well would run the
+  # same nodes twice and fail on the ports that are already bound. An enabled
+  # instance may be stuck restarting on a port V2bX held until install_service
+  # stopped it. Configs left in NODES_DIR after a rollback do not count.
   local name
-  while IFS= read -r name; do
-    [[ -n "$name" ]] && instances+=("$name")
-  done < <(installed_instance_names "$NODES_DIR")
-
-  if [[ ${#instances[@]} -gt 0 ]]; then
-    local restarted="0"
-    for name in "${instances[@]}"; do
-      if ! systemctl is-active --quiet "v2bx@${name}"; then
+  if multi_mode_active "$NODES_DIR"; then
+    while IFS= read -r name; do
+      [[ -z "$name" ]] && continue
+      if ! systemctl is-active --quiet "v2bx@${name}" && ! systemctl is-enabled --quiet "v2bx@${name}"; then
         continue
       fi
       if systemctl restart "v2bx@${name}"; then
-        restarted="1"
         log_info "v2bx@${name} restarted"
       else
         log_warn "v2bx@${name} restart failed, run: journalctl -u v2bx@${name} -e --no-pager"
       fi
-    done
-    if [[ "$restarted" == "0" ]]; then
-      log_info "Multi process mode: ${#instances[@]} instance(s) configured, none was running"
-      log_info "Start them with: systemctl enable --now v2bx@<node>"
-    fi
+    done < <(installed_instance_names "$NODES_DIR")
   elif [[ "$had_config" == "1" ]]; then
     if systemctl restart V2bX; then
       log_info "V2bX restarted successfully"

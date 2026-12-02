@@ -90,6 +90,21 @@ v2bx multi rollback   # 随时回滚到单进程模式
 
 `config.json` 不会被修改，`nodes/` 下每个节点有独立的配置、DNS 文件和日志，详见 [docs/MULTI_PROCESS.md](docs/MULTI_PROCESS.md)。
 默认安装、默认行为和单进程模式的用法完全不变。
+两种模式监听相同端口，只能有一个开机自启：从 v1.0.59 起，安装/更新脚本检测到多进程模式时会自动 `disable --now V2bX`，不会再把 `V2bX.service` 重新设为自启。
+
+### 死连接回收（TCP keepalive）
+
+xray-core 默认在监听器上关闭 TCP keepalive，`connIdle` 只回收代理会话，不管底层 TCP/TLS/HTTP2 连接。
+客户端断网、换 IP 或 NAT 过期后，这些连接收不到 FIN/RST，会一直以 ESTAB 状态堆积。
+从 v1.0.59 起，xray 内核的所有入站（tcp/ws/grpc/httpupgrade/xhttp）默认开启 keepalive：空闲 300 秒后开始探测，每 30 秒一次，
+连续 `net.ipv4.tcp_keepalive_probes` 次无响应后由内核关闭连接。可在节点配置中调整：
+
+```json
+"TCPKeepAliveIdle": 300,
+"TCPKeepAliveInterval": 30
+```
+
+`TCPKeepAliveIdle` 设为 `0` 或负数即关闭；`TCPKeepAliveInterval` 为 `0` 或负数时沿用内核的 `tcp_keepalive_intvl`。
 
 ### Cloudflare DNS acme.sh certificate
 

@@ -240,6 +240,31 @@ check_eq "instances are the configs of the nodes" "$(installed_instance_names "$
 check_eq "a missing directory lists nothing" "$(installed_instance_names "$NODES_DIR/gone" | tr '\n' ' ')" ""
 
 echo
+echo "== only one mode starts on boot =="
+# FAKE_ACTIVE / FAKE_ENABLED list the units systemctl reports as such; every
+# other call is recorded in SYSTEMCTL_LOG.
+cat >"$root/bin/systemctl" <<'FAKE'
+#!/usr/bin/env bash
+case "$1" in
+  is-active) [[ " ${FAKE_ACTIVE:-} " == *" $3 "* ]] ;;
+  is-enabled) [[ " ${FAKE_ENABLED:-} " == *" $3 "* ]] ;;
+  *) echo "$*" >>"$SYSTEMCTL_LOG" ;;
+esac
+FAKE
+export SYSTEMCTL_LOG="$root/systemctl.log"
+run_install_service() {
+  : >"$SYSTEMCTL_LOG"
+  PATH="$root/bin:$PATH" FAKE_ACTIVE="$1" FAKE_ENABLED="$2" install_service >/dev/null 2>&1
+  grep -E 'V2bX$' "$SYSTEMCTL_LOG" | tr '\n' ' '
+}
+check_eq "single mode enables V2bX" "$(run_install_service "" "")" "enable V2bX "
+check_eq "an enabled instance disables V2bX" "$(run_install_service "" "v2bx@45678")" "disable --now V2bX "
+check_eq "a running instance disables V2bX" "$(run_install_service "v2bx@45679" "")" "disable --now V2bX "
+rm -f "$NODES_DIR"/*.json
+check_eq "an instance without a config does not count" "$(run_install_service "" "v2bx@45678")" "enable V2bX "
+unset SYSTEMCTL_LOG
+
+echo
 if [[ "$failures" -eq 0 ]]; then
   echo "all installer tests passed"
   exit 0
