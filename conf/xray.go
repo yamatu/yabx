@@ -131,6 +131,12 @@ type XrayOptions struct {
 	DisableSniffing     bool                    `json:"DisableSniffing"`
 	EnableFallback      bool                    `json:"EnableFallback"`
 	FallBackConfigs     []FallBackConfigForXray `json:"FallBackConfigs"`
+	// TCP keepalive of accepted connections, in seconds; 0 or negative disables it.
+	// xray-core turns keepalive off on listeners by default, so a client that
+	// vanishes without FIN/RST (NAT expiry, IP change) leaves an idle TCP/HTTP2
+	// connection that nothing ever closes: connIdle only ends the proxy sessions.
+	TCPKeepAliveIdle     int32 `json:"TCPKeepAliveIdle"`
+	TCPKeepAliveInterval int32 `json:"TCPKeepAliveInterval"`
 }
 
 type FallBackConfigForXray struct {
@@ -143,13 +149,15 @@ type FallBackConfigForXray struct {
 
 func NewXrayOptions() *XrayOptions {
 	return &XrayOptions{
-		EnableProxyProtocol: false,
-		EnableDNS:           false,
-		DNSType:             "AsIs",
-		EnableUot:           false,
-		EnableTFO:           false,
-		DisableIVCheck:      false,
-		DisableSniffing:     false,
-		EnableFallback:      false,
+		EnableProxyProtocol:  false,
+		EnableDNS:            false,
+		DNSType:              "AsIs",
+		EnableUot:            false,
+		EnableTFO:            false,
+		DisableIVCheck:       false,
+		DisableSniffing:      false,
+		EnableFallback:       false,
+		TCPKeepAliveIdle:     300,
+		TCPKeepAliveInterval: 30,
 	}
 }

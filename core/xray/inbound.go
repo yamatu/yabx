@@ -89,6 +89,7 @@ func buildInbound(option *conf.Options, nodeInfo *panel.NodeInfo, tag string) (*
 		} //Enable proxy protocol
 		in.StreamSetting.SocketSettings = socketConfig
 	}
+	applyInboundKeepAlive(in.StreamSetting, option.XrayOptions)
 	// Set TLS or Reality settings
 	switch nodeInfo.Security {
 	case panel.Tls:
@@ -173,6 +174,24 @@ func buildInbound(option *conf.Options, nodeInfo *panel.NodeInfo, tag string) (*
 	}
 	in.Tag = tag
 	return in.Build()
+}
+
+// applyInboundKeepAlive turns on TCP keepalive for accepted connections, which
+// xray-core leaves off by default. It is the only thing that notices a peer
+// that disappeared without FIN/RST on an otherwise idle TCP/HTTP2 connection.
+func applyInboundKeepAlive(stream *coreConf.StreamConfig, options *conf.XrayOptions) {
+	if stream == nil || options == nil || options.TCPKeepAliveIdle <= 0 {
+		return
+	}
+	if stream.SocketSettings == nil {
+		stream.SocketSettings = &coreConf.SocketConfig{}
+	}
+	stream.SocketSettings.TCPKeepAliveIdle = options.TCPKeepAliveIdle
+	// A negative interval next to a positive idle is rejected by xray, so a
+	// non-positive one keeps the kernel's tcp_keepalive_intvl instead.
+	if options.TCPKeepAliveInterval > 0 {
+		stream.SocketSettings.TCPKeepAliveInterval = options.TCPKeepAliveInterval
+	}
 }
 
 func buildV2ray(config *conf.Options, nodeInfo *panel.NodeInfo, inbound *coreConf.InboundDetourConfig) error {
