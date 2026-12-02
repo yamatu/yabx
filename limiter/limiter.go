@@ -2,6 +2,7 @@ package limiter
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"sync"
 	"time"
@@ -74,11 +75,41 @@ type speedBucket struct {
 
 type UserLimitInfo struct {
 	UID               int
+	Name              string
 	SpeedLimit        int
 	DeviceLimit       int
 	DynamicSpeedLimit int
 	ExpireTime        int64
 	OverLimit         bool
+}
+
+func newUserLimitInfo(u *panel.UserInfo) *UserLimitInfo {
+	return &UserLimitInfo{
+		UID:         u.Id,
+		Name:        u.DisplayName(),
+		SpeedLimit:  u.SpeedLimit,
+		DeviceLimit: u.DeviceLimit,
+	}
+}
+
+// UserLabel names a "tag|uuid" key for humans: the panel uid, which is what the
+// XBoard admin searches by, plus the account name when the panel sends one.
+func UserLabel(uid int, name string) string {
+	if name != "" {
+		return fmt.Sprintf("%s(uid=%d)", name, uid)
+	}
+	return fmt.Sprintf("uid=%d", uid)
+}
+
+// UserLabel returns the readable label of a "tag|uuid" key, or the key itself
+// for a user the panel no longer lists.
+func (l *Limiter) UserLabel(taguuid string) string {
+	if v, ok := l.UserLimitInfo.Load(taguuid); ok {
+		if u, ok := v.(*UserLimitInfo); ok && u.UID != 0 {
+			return UserLabel(u.UID, u.Name)
+		}
+	}
+	return taguuid
 }
 
 func AddLimiter(tag string, l *conf.LimitConfig, users []panel.UserInfo, aliveList map[int]int) *Limiter {
@@ -95,16 +126,7 @@ func AddLimiter(tag string, l *conf.LimitConfig, users []panel.UserInfo, aliveLi
 	}
 	info.SetAliveList(aliveList)
 	for i := range users {
-		userLimit := &UserLimitInfo{}
-		userLimit.UID = users[i].Id
-		if users[i].SpeedLimit != 0 {
-			userLimit.SpeedLimit = users[i].SpeedLimit
-		}
-		if users[i].DeviceLimit != 0 {
-			userLimit.DeviceLimit = users[i].DeviceLimit
-		}
-		userLimit.OverLimit = false
-		info.UserLimitInfo.Store(format.UserTag(tag, users[i].Uuid), userLimit)
+		info.UserLimitInfo.Store(format.UserTag(tag, users[i].Uuid), newUserLimitInfo(&users[i]))
 	}
 	limitLock.Lock()
 	if limiter == nil {
@@ -140,18 +162,7 @@ func (l *Limiter) UpdateUser(tag string, added []panel.UserInfo, deleted []panel
 		l.Online.DeleteUser(format.UserTag(tag, deleted[i].Uuid))
 	}
 	for i := range added {
-		userLimit := &UserLimitInfo{
-			UID: added[i].Id,
-		}
-		if added[i].SpeedLimit != 0 {
-			userLimit.SpeedLimit = added[i].SpeedLimit
-			userLimit.ExpireTime = 0
-		}
-		if added[i].DeviceLimit != 0 {
-			userLimit.DeviceLimit = added[i].DeviceLimit
-		}
-		userLimit.OverLimit = false
-		l.UserLimitInfo.Store(format.UserTag(tag, added[i].Uuid), userLimit)
+		l.UserLimitInfo.Store(format.UserTag(tag, added[i].Uuid), newUserLimitInfo(&added[i]))
 	}
 }
 

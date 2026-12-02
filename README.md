@@ -106,6 +106,30 @@ xray-core 默认在监听器上关闭 TCP keepalive，`connIdle` 只回收代理
 
 `TCPKeepAliveIdle` 设为 `0` 或负数即关闭；`TCPKeepAliveInterval` 为 `0` 或负数时沿用内核的 `tcp_keepalive_intvl`。
 
+### 日志中的用户 / 在线连接数排行
+
+从 v1.0.60 起，访问日志和限速/拦截日志不再打印 `[节点]|uuid`，而是打印面板用户：
+
+```
+from 1.2.3.4:51234 accepted tcp:www.google.com:443 [[https://panel]-vless:3 -> ...] email: uid=123
+```
+
+`uid` 就是面板（XBoard 后台用户管理）里的用户 ID。XBoard 的节点接口不下发邮箱；如果面板的用户接口
+额外返回 `email` 或 `username` 字段，日志会显示成 `alice@example.com(uid=123)`。
+
+运行中的每个 V2bX 进程每 10 秒把在线快照写到 `/run/V2bX/online/`（仅 root 可读，不监听任何端口），
+`v2bx online`（或菜单 17）汇总所有节点和多进程实例，按当前连接数排序：
+
+```bash
+v2bx online                 # 连接数排行（默认前 30 名）
+v2bx online --uid 123       # 某个用户的节点和每个 IP 的连接数
+v2bx online --per-device 20 --max-devices 2 --top 0
+```
+
+估算设备数 = `max(不同 IP 数, ⌈连接数 / --per-device⌉)`（默认每台设备约 30 个连接）。
+超过面板设备限制标为“超限”；面板未设限制时超过 `--max-devices`（默认 3）标为“可疑”。
+这是估算：节点在 CDN 后面且未配置真实 IP 透传时，IP 数会偏高；hysteria2 只统计 IP，不统计连接数。
+
 ### Cloudflare DNS acme.sh certificate
 
 The one-click script installs `/usr/local/V2bX/acme_cf.sh` and exposes it through `v2bx acme`.

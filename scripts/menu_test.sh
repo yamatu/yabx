@@ -238,6 +238,9 @@ check_contains "the menu shows the state" "$menu" "V2bX 状态"
 usage="$(show_usage)"
 check_contains "the usage documents v2bx multi" "$usage" "v2bx multi"
 check_contains "the usage documents the rollback" "$usage" "rollback"
+check_contains "the menu has the online ranking" "$menu" "17. 在线用户/连接数排行"
+check_contains "exit moved to 18" "$menu" "18. 退出"
+check_contains "the usage documents v2bx online" "$usage" "v2bx online"
 
 echo
 if [[ "$failures" -eq 0 ]]; then

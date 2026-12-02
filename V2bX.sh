@@ -864,6 +864,15 @@ show_x25519() {
   run_core_binary x25519
 }
 
+# Ranks the online users of every running process (single or multi process
+# mode) by their open connections, with an estimate of their devices.
+show_online() {
+  if ! ensure_installed; then
+    return 1
+  fi
+  run_core_binary online "$@"
+}
+
 show_version() {
   if ! ensure_installed; then
     return 1
@@ -932,6 +941,7 @@ v2bx 命令用法:
   v2bx uninstall       卸载
   v2bx start|stop|restart|status|log
   v2bx enable|disable
+  v2bx online [参数]    在线用户/连接数排行(估算设备数): --uid <UID> 查看单个用户, --top 0 显示全部
   v2bx multi [action]  多进程模式: status|migrate|reload|rollback|menu
                        单个实例: start|stop|restart|log|status [节点名]
   v2bx config          编辑 /etc/V2bX/config.json
@@ -970,7 +980,8 @@ V2bX 管理菜单
 14. 协议示例说明(xhttp / naive / hysteria2)
 15. Cloudflare DNS ACME certificate
 16. 多进程模式(每节点独立进程)
-17. 退出
+17. 在线用户/连接数排行
+18. 退出
 ----------------------------------------
 EOF
   show_status_line
@@ -979,7 +990,7 @@ EOF
 menu_loop() {
   while true; do
     show_menu
-    read -r -p "请输入选择 [0-17]: " num
+    read -r -p "请输入选择 [0-18]: " num
     case "$num" in
       0) edit_config; pause_back ;;
       1) run_install_script; pause_back ;;
@@ -1002,8 +1013,9 @@ menu_loop() {
       14) show_xhttp_help; pause_back ;;
       15) run_acme_manager setup; pause_back ;;
       16) show_multi_menu; pause_back ;;
-      17) exit 0 ;;
-      *) warn "请输入 0-17 的数字"; pause_back ;;
+      17) show_online; pause_back ;;
+      18) exit 0 ;;
+      *) warn "请输入 0-18 的数字"; pause_back ;;
     esac
   done
 }
@@ -1025,6 +1037,7 @@ main() {
       generate) generate_config || rc=$? ;;
       acme|cert) run_acme_manager "${2:-setup}" || rc=$? ;;
       x25519) show_x25519 || rc=$? ;;
+      online | users) shift; show_online "$@" || rc=$? ;;
       version) show_version || rc=$? ;;
       xhttp) show_xhttp_help || rc=$? ;;
       naive) show_xhttp_help || rc=$? ;;

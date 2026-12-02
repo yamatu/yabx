@@ -293,7 +293,7 @@ func dedupeOnlineIPMapByIP(data map[int][]string) map[int][]string {
 }
 
 func userCompareKey(user panel.UserInfo) string {
-	return fmt.Sprintf("%d|%s|%d|%d", user.Id, user.Uuid, user.SpeedLimit, user.DeviceLimit)
+	return fmt.Sprintf("%d|%s|%d|%d|%s", user.Id, user.Uuid, user.SpeedLimit, user.DeviceLimit, user.DisplayName())
 }
 
 func compareUserList(old, new []panel.UserInfo) (deleted, added []panel.UserInfo) {

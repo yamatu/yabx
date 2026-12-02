@@ -21,6 +21,7 @@ func (l *Limiter) AddDynamicSpeedLimit(tag string, userInfo *panel.UserInfo, lim
 	}); err != nil {
 		l.UserLimitInfo.Store(taguuid, &UserLimitInfo{
 			UID:               userInfo.Id,
+			Name:              userInfo.DisplayName(),
 			DynamicSpeedLimit: limitNum,
 			ExpireTime:        expireTime,
 		})

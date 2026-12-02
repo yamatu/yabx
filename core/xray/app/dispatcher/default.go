@@ -210,12 +210,12 @@ func (d *DefaultDispatcher) getLink(ctx context.Context, network net.Network) (*
 			network == net.Network_TCP,
 			sessionInbound.Source.Network == net.Network_TCP)
 		if reject {
-			errors.LogInfo(ctx, "Limited ", user.Email, " by conn or ip")
+			errors.LogInfo(ctx, "Limited ", limit.UserLabel(user.Email), " by conn or ip")
 			common.Close(outboundLink.Writer)
 			common.Close(inboundLink.Writer)
 			common.Interrupt(outboundLink.Reader)
 			common.Interrupt(inboundLink.Reader)
-			return nil, nil, nil, errors.New("Limited ", user.Email, " by conn or ip")
+			return nil, nil, nil, errors.New("Limited ", limit.UserLabel(user.Email), " by conn or ip")
 		}
 		if w != nil {
 			inboundLink.Writer = rate.NewRateLimitWriter(inboundLink.Writer, w)
@@ -279,10 +279,10 @@ func (d *DefaultDispatcher) wrapLink(ctx context.Context, link *transport.Link, 
 		sessionInbound.Source.Network == net.Network_TCP,
 	)
 	if reject {
-		errors.LogInfo(ctx, "Limited ", user.Email, " by conn or ip")
+		errors.LogInfo(ctx, "Limited ", limit.UserLabel(user.Email), " by conn or ip")
 		common.Close(link.Writer)
 		common.Interrupt(link.Reader)
-		return nil, nil, errors.New("Limited ", user.Email, " by conn or ip")
+		return nil, nil, errors.New("Limited ", limit.UserLabel(user.Email), " by conn or ip")
 	}
 	if w != nil {
 		timeoutReader.Reader = rate.NewRateLimitReader(timeoutReader.Reader, w)
@@ -506,6 +506,9 @@ func sniffer(ctx context.Context, cReader *cachedReader, metadataOnly bool, netw
 
 func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.Link, destination net.Destination, l *limiter.Limiter, protocol string) {
 	sessionInbound := session.InboundFromContext(ctx)
+	// userLabel replaces the "tag|uuid" key in the access log: it names the
+	// panel user instead of an opaque uuid.
+	var userLabel string
 	if sessionInbound.User != nil {
 		taguuid := sessionInbound.User.Email
 		// Normalize once so ConnLimiter and the online registry use the exact
@@ -519,6 +522,7 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.
 			}
 		}
 		if l != nil {
+			userLabel = l.UserLabel(taguuid)
 			// Reference-count the online device for the whole life of this
 			// connection: while the connection is open the device can never
 			// expire, and it is dropped right after the last connection closes.
@@ -538,7 +542,7 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.
 			if l.CheckDomainRule(destStr) {
 				errors.LogError(ctx, fmt.Sprintf(
 					"User %s access domain %s reject by rule",
-					sessionInbound.User.Email,
+					userLabel,
 					destStr))
 				common.Close(link.Writer)
 				common.Interrupt(link.Reader)
@@ -548,7 +552,7 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.
 				if l.CheckProtocolRule(protocol) {
 					errors.LogError(ctx, fmt.Sprintf(
 						"User %s access protocol %s reject by rule",
-						sessionInbound.User.Email,
+						userLabel,
 						protocol))
 					common.Close(link.Writer)
 					common.Interrupt(link.Reader)
@@ -606,6 +610,9 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.
 	}
 
 	if accessMessage := log.AccessMessageFromContext(ctx); accessMessage != nil {
+		if userLabel != "" {
+			accessMessage.Email = userLabel
+		}
 		if tag := handler.Tag(); tag != "" {
 			if inTag == "" {
 				accessMessage.Detour = tag

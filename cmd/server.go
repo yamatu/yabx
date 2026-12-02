@@ -133,6 +133,7 @@ func runServer() error {
 	}
 	log.Info("Nodes started")
 	releaseStart()
+	defer startOnlineSnapshots(config)()
 	xdns := os.Getenv("XRAY_DNS_PATH")
 	sdns := os.Getenv("SING_DNS_PATH")
 	if watch {

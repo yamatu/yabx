@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/goccy/go-json"
 )
@@ -18,6 +19,32 @@ type UserInfo struct {
 	Uuid        string `json:"uuid"`
 	SpeedLimit  int    `json:"speed_limit"`
 	DeviceLimit int    `json:"device_limit"`
+	// XBoard and ppanel do not send these; a panel that does gets readable names
+	// in the logs and in "V2bX online".
+	Email    LooseString `json:"email,omitempty"`
+	Username LooseString `json:"username,omitempty"`
+}
+
+// DisplayName is the account name the panel sent, if any.
+func (u UserInfo) DisplayName() string {
+	if u.Email != "" {
+		return string(u.Email)
+	}
+	return string(u.Username)
+}
+
+// LooseString accepts any JSON value and keeps only strings, so an optional
+// field of an unexpected type can never fail the whole user list.
+type LooseString string
+
+func (s *LooseString) UnmarshalJSON(data []byte) error {
+	var v string
+	if json.Unmarshal(data, &v) == nil {
+		*s = LooseString(strings.TrimSpace(v))
+	} else {
+		*s = ""
+	}
+	return nil
 }
 
 type UserListBody struct {

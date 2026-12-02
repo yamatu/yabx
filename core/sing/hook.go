@@ -44,7 +44,7 @@ func (h *HookServer) RoutedConnection(_ context.Context, conn net.Conn, m adapte
 	ip := m.Source.Addr.String()
 	if b, r := l.CheckLimit(taguuid, ip, true, true); r {
 		conn.Close()
-		log.Error("[", m.Inbound, "] ", "Limited ", m.User, " by ip or conn")
+		log.Error("[", m.Inbound, "] ", "Limited ", l.UserLabel(taguuid), " by ip or conn")
 		return conn
 	} else if b != nil {
 		conn = rate.NewConnRateLimiter(conn, b)
@@ -55,7 +55,7 @@ func (h *HookServer) RoutedConnection(_ context.Context, conn net.Conn, m adapte
 		if l.CheckDomainRule(destStr) {
 			log.Error(fmt.Sprintf(
 				"User %s access domain %s reject by rule",
-				m.User,
+				l.UserLabel(taguuid),
 				destStr))
 			conn.Close()
 			return conn
@@ -64,7 +64,7 @@ func (h *HookServer) RoutedConnection(_ context.Context, conn net.Conn, m adapte
 			if l.CheckProtocolRule(protocol) {
 				log.Error(fmt.Sprintf(
 					"User %s access protocol %s reject by rule",
-					m.User,
+					l.UserLabel(taguuid),
 					protocol))
 				conn.Close()
 				return conn
@@ -101,7 +101,7 @@ func (h *HookServer) RoutedPacketConnection(_ context.Context, conn N.PacketConn
 	taguuid := format.UserTag(m.Inbound, m.User)
 	if b, r := l.CheckLimit(taguuid, ip, false, false); r {
 		conn.Close()
-		log.Error("[", m.Inbound, "] ", "Limited ", m.User, " by ip or conn")
+		log.Error("[", m.Inbound, "] ", "Limited ", l.UserLabel(taguuid), " by ip or conn")
 		return conn
 	} else if b != nil {
 		//conn = rate.NewPacketConnCounter(conn, b)
@@ -112,7 +112,7 @@ func (h *HookServer) RoutedPacketConnection(_ context.Context, conn N.PacketConn
 		if l.CheckDomainRule(destStr) {
 			log.Error(fmt.Sprintf(
 				"User %s access domain %s reject by rule",
-				m.User,
+				l.UserLabel(taguuid),
 				destStr))
 			conn.Close()
 			return conn
@@ -121,7 +121,7 @@ func (h *HookServer) RoutedPacketConnection(_ context.Context, conn N.PacketConn
 			if l.CheckProtocolRule(protocol) {
 				log.Error(fmt.Sprintf(
 					"User %s access protocol %s reject by rule",
-					m.User,
+					l.UserLabel(taguuid),
 					protocol))
 				conn.Close()
 				return conn
