@@ -162,6 +162,16 @@ the acme.sh cron job. For V2bX nodes, set `CertMode` to `file` and use the defau
 - 完整示例可参考 `example/config_xhttp_reality.json`。
 - 若面板的 `headers`/`sockopt`/`tlsSettings` 传空数组（`[]`），会导致 xray 报错；建议面板侧传对象（`{}`）。
 - 若 `mode=stream-one` 且面板仍下发了 `downloadSettings`，后端会自动忽略该字段以避免启动失败。
+- 面板没有下发 `network_settings` 时使用传输层默认参数（v1.0.61 之前会直接 panic 退出）。
+- **XHTTP 走 CDN**：节点看到的来源是 CDN 节点 IP，在线 IP、设备限制和 `v2bx online` 都会失真。
+  在节点配置里声明 CDN 会带上的请求头，xhttp/ws/httpupgrade/grpc 就会改用 `X-Forwarded-For` 里的真实 IP：
+
+  ```json
+  "TrustedXForwardedFor": ["CF-Connecting-IP"]
+  ```
+
+  只有请求带了这些头才信任 `X-Forwarded-For`。务必用防火墙只放行 CDN 的回源 IP，否则客户端可以直连并伪造 IP。
+  直连（不走 CDN）的节点不要配置。
 
 ### Naive 使用说明
 

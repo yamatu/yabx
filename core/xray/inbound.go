@@ -89,7 +89,7 @@ func buildInbound(option *conf.Options, nodeInfo *panel.NodeInfo, tag string) (*
 		} //Enable proxy protocol
 		in.StreamSetting.SocketSettings = socketConfig
 	}
-	applyInboundKeepAlive(in.StreamSetting, option.XrayOptions)
+	applyInboundSockopt(in.StreamSetting, option.XrayOptions)
 	// Set TLS or Reality settings
 	switch nodeInfo.Security {
 	case panel.Tls:
@@ -176,22 +176,43 @@ func buildInbound(option *conf.Options, nodeInfo *panel.NodeInfo, tag string) (*
 	return in.Build()
 }
 
-// applyInboundKeepAlive turns on TCP keepalive for accepted connections, which
-// xray-core leaves off by default. It is the only thing that notices a peer
-// that disappeared without FIN/RST on an otherwise idle TCP/HTTP2 connection.
-func applyInboundKeepAlive(stream *coreConf.StreamConfig, options *conf.XrayOptions) {
-	if stream == nil || options == nil || options.TCPKeepAliveIdle <= 0 {
+// applyInboundSockopt sets the node options that live in sockopt, which the
+// panel never sends.
+func applyInboundSockopt(stream *coreConf.StreamConfig, options *conf.XrayOptions) {
+	if stream == nil || options == nil {
 		return
 	}
-	if stream.SocketSettings == nil {
-		stream.SocketSettings = &coreConf.SocketConfig{}
+	socket := func() *coreConf.SocketConfig {
+		if stream.SocketSettings == nil {
+			stream.SocketSettings = &coreConf.SocketConfig{}
+		}
+		return stream.SocketSettings
 	}
-	stream.SocketSettings.TCPKeepAliveIdle = options.TCPKeepAliveIdle
-	// A negative interval next to a positive idle is rejected by xray, so a
-	// non-positive one keeps the kernel's tcp_keepalive_intvl instead.
-	if options.TCPKeepAliveInterval > 0 {
-		stream.SocketSettings.TCPKeepAliveInterval = options.TCPKeepAliveInterval
+	// xray-core leaves keepalive off, and it is the only thing that notices a
+	// peer that vanished without FIN/RST on an otherwise idle TCP/HTTP2 conn.
+	if options.TCPKeepAliveIdle > 0 {
+		socket().TCPKeepAliveIdle = options.TCPKeepAliveIdle
+		// A negative interval next to a positive idle is rejected by xray, so a
+		// non-positive one keeps the kernel's tcp_keepalive_intvl instead.
+		if options.TCPKeepAliveInterval > 0 {
+			socket().TCPKeepAliveInterval = options.TCPKeepAliveInterval
+		}
 	}
+	// Behind a CDN the peer is the CDN edge; xhttp/ws/httpupgrade/grpc only take
+	// the client IP from X-Forwarded-For when one of these headers is present.
+	if headers := trustedForwardHeaders(options.TrustedXForwardedFor); len(headers) > 0 {
+		socket().TrustedXForwardedFor = headers
+	}
+}
+
+func trustedForwardHeaders(in []string) []string {
+	var out []string
+	for _, h := range in {
+		if h = strings.TrimSpace(h); h != "" {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 func buildV2ray(config *conf.Options, nodeInfo *panel.NodeInfo, inbound *coreConf.InboundDetourConfig) error {
@@ -237,12 +258,12 @@ func buildV2ray(config *conf.Options, nodeInfo *panel.NodeInfo, inbound *coreCon
 		}
 		inbound.Settings = (*json.RawMessage)(&s)
 	}
+	t := coreConf.TransportProtocol(v.Network)
+	inbound.StreamSetting = &coreConf.StreamConfig{Network: &t}
+	// A panel may omit network_settings; the transport defaults apply then.
 	if len(v.NetworkSettings) == 0 {
 		return nil
 	}
-
-	t := coreConf.TransportProtocol(v.Network)
-	inbound.StreamSetting = &coreConf.StreamConfig{Network: &t}
 	switch v.Network {
 	case "tcp":
 		err := json.Unmarshal(v.NetworkSettings, &inbound.StreamSetting.TCPSettings)
@@ -330,6 +351,9 @@ func buildTrojan(config *conf.Options, nodeInfo *panel.NodeInfo, inbound *coreCo
 	}
 	t := coreConf.TransportProtocol(network)
 	inbound.StreamSetting = &coreConf.StreamConfig{Network: &t}
+	if len(v.NetworkSettings) == 0 {
+		return nil
+	}
 	switch network {
 	case "tcp":
 		err := json.Unmarshal(v.NetworkSettings, &inbound.StreamSetting.TCPSettings)

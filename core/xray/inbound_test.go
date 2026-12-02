@@ -122,3 +122,38 @@ func TestXrayOptionsReadTCPKeepAliveFromTheNode(t *testing.T) {
 		t.Fatalf("defaults %d/%d, want 300/30", o.XrayOptions.TCPKeepAliveIdle, o.XrayOptions.TCPKeepAliveInterval)
 	}
 }
+
+func TestBuildInboundWithoutNetworkSettings(t *testing.T) {
+	for _, network := range []string{"xhttp", "tcp", "ws", "grpc", "httpupgrade"} {
+		t.Run(network, func(t *testing.T) {
+			options := &conf2.Options{ListenIP: "0.0.0.0", XrayOptions: conf2.NewXrayOptions()}
+			ss := builtSocketSettings(t, options, vlessNode(network, ""))
+			if ss == nil || ss.TcpKeepAliveIdle != 300 {
+				t.Fatalf("sockopt = %+v", ss)
+			}
+		})
+	}
+}
+
+func TestBuildInboundTrustedXForwardedFor(t *testing.T) {
+	options := &conf2.Options{ListenIP: "0.0.0.0", XrayOptions: conf2.NewXrayOptions()}
+	options.XrayOptions.TrustedXForwardedFor = []string{" CF-Connecting-IP ", "", "X-Real-IP"}
+	ss := builtSocketSettings(t, options, vlessNode("xhttp", `{"path":"/x"}`))
+	if got := ss.TrustedXForwardedFor; len(got) != 2 || got[0] != "CF-Connecting-IP" || got[1] != "X-Real-IP" {
+		t.Fatalf("trustedXForwardedFor = %q", got)
+	}
+
+	options.XrayOptions.TrustedXForwardedFor = nil
+	if ss := builtSocketSettings(t, options, vlessNode("xhttp", `{"path":"/x"}`)); len(ss.TrustedXForwardedFor) != 0 {
+		t.Fatalf("trusted headers without config: %q", ss.TrustedXForwardedFor)
+	}
+}
+
+func TestBuildTrojanInboundWithoutNetworkSettings(t *testing.T) {
+	common := &panel.CommonNode{ServerPort: 42643}
+	node := &panel.NodeInfo{Type: "trojan", Common: common, Trojan: &panel.TrojanNode{CommonNode: *common, Network: "ws"}}
+	options := &conf2.Options{ListenIP: "0.0.0.0", XrayOptions: conf2.NewXrayOptions()}
+	if ss := builtSocketSettings(t, options, node); ss == nil || ss.TcpKeepAliveIdle != 300 {
+		t.Fatalf("sockopt = %+v", ss)
+	}
+}

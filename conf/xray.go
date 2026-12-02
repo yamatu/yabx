@@ -137,6 +137,11 @@ type XrayOptions struct {
 	// connection that nothing ever closes: connIdle only ends the proxy sessions.
 	TCPKeepAliveIdle     int32 `json:"TCPKeepAliveIdle"`
 	TCPKeepAliveInterval int32 `json:"TCPKeepAliveInterval"`
+	// Header names that mark a request as coming through the node's CDN, e.g.
+	// ["CF-Connecting-IP"] for Cloudflare: xhttp/ws/httpupgrade/grpc then take the
+	// client IP from X-Forwarded-For. Only safe when the port is reachable
+	// through the CDN alone, otherwise a client can forge its IP.
+	TrustedXForwardedFor []string `json:"TrustedXForwardedFor"`
 }
 
 type FallBackConfigForXray struct {
