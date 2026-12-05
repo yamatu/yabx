@@ -51,17 +51,17 @@
       "DnsConfigPath": "",
       // 路由配置文件目录
       "RouteConfigPath": "",
-      // 本地策略相关配置
-      "ConnectionConfig": {
+      // 本地策略相关配置（键名是 XrayConnectionConfig，写成 ConnectionConfig 不会生效）
+      "XrayConnectionConfig": {
         // 详见 https://xtls.github.io/config/policy.html#levelpolicyobject
-
         "handshake": 4,
+        // 会话空闲多少秒后断开，默认 300（与 xray 官方一致）。
+        // 调太小会切断长时间没有数据的连接，例如 AI 模型思考时的流式响应（Antigravity / Gemini）
         "connIdle": 300,
         "uplinkOnly": 2,
-        "downlinkOnly": 5,
-        "statsUserUplink": false,
-        "statsUserDownlink": false,
-        "bufferSize": 4
+        "downlinkOnly": 4,
+        // 每条连接的缓冲区（KB），不写时按机器内存自动选择 8~64
+        "bufferSize": 64
       },
       // Inbound配置文件目录
       // 留空表示不用自定义入站（custom_inbound.json 里的 socks 入站会监听端口，需要时再显式指定）
@@ -234,7 +234,11 @@
       // 禁用嗅探
       "DisableSniffing": false,
 
-      // 开启回落
+      // 拦截 UDP/443（QUIC/HTTP3），让浏览器、Antigravity 等改走 TCP。
+      // QUIC 套在 xhttp 等 TCP 传输里容易卡顿断流，xhttp 节点建议开启
+      "BlockQUIC": false,
+
+      // 开启回落（节点启用 VLESS 加密时会被忽略，xray 不支持两者同时使用）
       "EnableFallback": false,
 
       // 回落相关配置

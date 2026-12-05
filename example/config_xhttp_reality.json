@@ -6,7 +6,13 @@
       "Log": { "Level": "warn" },
       "AssetPath": "/etc/V2bX/",
       "DnsConfigPath": "/etc/V2bX/dns.json",
-      "RouteConfigPath": "/etc/V2bX/route.json"
+      "RouteConfigPath": "/etc/V2bX/route.json",
+      "XrayConnectionConfig": {
+        "handshake": 4,
+        "connIdle": 300,
+        "uplinkOnly": 2,
+        "downlinkOnly": 4
+      }
     }
   ],
   "Nodes": [
@@ -25,6 +31,7 @@
       "EnableDNS": true,
       "DNSType": "UseIPv4",
       "DisableSniffing": false,
+      "BlockQUIC": false,
       "CertConfig": {
         "CertMode": "none",
         "RejectUnknownSni": false

@@ -57,8 +57,10 @@ func NewXrayConfig() *XrayConfig {
 		OutboundConfigPath: "",
 		RouteConfigPath:    "",
 		ConnectionConfig: &XrayConnectionConfig{
-			Handshake:    4,
-			ConnIdle:     30,
+			Handshake: 4,
+			// xray-core's own default. Shorter values cut long-lived streams that
+			// stay silent for a while, e.g. an LLM thinking before its first token.
+			ConnIdle:     300,
 			UplinkOnly:   2,
 			DownlinkOnly: 4,
 			BufferSize:   defaultXrayBufferSize(sysmem.Budget()),
@@ -142,6 +144,8 @@ type XrayOptions struct {
 	// client IP from X-Forwarded-For. Only safe when the port is reachable
 	// through the CDN alone, otherwise a client can forge its IP.
 	TrustedXForwardedFor []string `json:"TrustedXForwardedFor"`
+	// Reject UDP/443 (QUIC/HTTP3) so that clients fall back to TCP.
+	BlockQUIC bool `json:"BlockQUIC"`
 }
 
 type FallBackConfigForXray struct {

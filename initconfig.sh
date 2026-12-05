@@ -415,6 +415,7 @@ generate_config_file() {
       \"EnableDNS\": true,
       \"DNSType\": \"UseIPv4\",
       \"DisableSniffing\": false,
+      \"BlockQUIC\": false,
       \"CertConfig\": {
         \"CertMode\": \"${cert_mode}\",
         \"RejectUnknownSni\": false,
@@ -456,7 +457,13 @@ generate_config_file() {
       \"AssetPath\": \"/etc/V2bX/\",
       \"DnsConfigPath\": \"/etc/V2bX/dns.json\",
       \"RouteConfigPath\": \"/etc/V2bX/route.json\",
-      \"OutboundConfigPath\": \"/etc/V2bX/custom_outbound.json\"
+      \"OutboundConfigPath\": \"/etc/V2bX/custom_outbound.json\",
+      \"XrayConnectionConfig\": {
+        \"handshake\": 4,
+        \"connIdle\": 300,
+        \"uplinkOnly\": 2,
+        \"downlinkOnly\": 4
+      }
     }")
   fi
   if [[ "$use_sing_core" == "1" ]]; then

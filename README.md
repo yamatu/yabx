@@ -106,6 +106,29 @@ xray-core 默认在监听器上关闭 TCP keepalive，`connIdle` 只回收代理
 
 `TCPKeepAliveIdle` 设为 `0` 或负数即关闭；`TCPKeepAliveInterval` 为 `0` 或负数时沿用内核的 `tcp_keepalive_intvl`。
 
+### 长连接断流（Antigravity / Gemini 等 AI 应用）
+
+- **connIdle**：会话空闲超过 `connIdle` 秒就会被 xray 断开。v1.0.62 之前默认是 30 秒，AI 模型思考时流式响应
+  经常超过 30 秒没有数据，表现为 Antigravity 等应用频繁断连。现在默认值为 300（与 xray 官方一致），可在内核配置中调整：
+
+  ```json
+  "Cores": [{
+    "Type": "xray",
+    "XrayConnectionConfig": { "handshake": 4, "connIdle": 300, "uplinkOnly": 2, "downlinkOnly": 4 }
+  }]
+  ```
+
+  注意键名是 `XrayConnectionConfig`。调大后同时在线的连接数会变多。
+- **BlockQUIC**：Chrome/Electron 访问 Google 会优先用 QUIC（UDP/443）。QUIC 套在 xhttp 这类 TCP 传输里容易卡顿、断流，
+  在节点配置中开启后，节点会拒绝 UDP/443，客户端自动回退到 TCP（与 xray 客户端默认的 `xudpProxyUDP443: reject` 效果相同）。
+  只影响 UDP/443，DNS 等其他 UDP 不受影响，默认关闭：
+
+  ```json
+  "BlockQUIC": true
+  ```
+
+  也可以在客户端（mihomo 等）用规则拒绝 Google 的 UDP，效果相同且回退更快。
+
 ### 日志中的用户 / 在线连接数排行
 
 从 v1.0.60 起，访问日志和限速/拦截日志不再打印 `[节点]|uuid`，而是打印面板用户：
@@ -163,6 +186,15 @@ the acme.sh cron job. For V2bX nodes, set `CertMode` to `file` and use the defau
 - 若面板的 `headers`/`sockopt`/`tlsSettings` 传空数组（`[]`），会导致 xray 报错；建议面板侧传对象（`{}`）。
 - 若 `mode=stream-one` 且面板仍下发了 `downloadSettings`，后端会自动忽略该字段以避免启动失败。
 - 面板没有下发 `network_settings` 时使用传输层默认参数（v1.0.61 之前会直接 panic 退出）。
+- `headers` 里不能写 `Host`（xray 会拒绝启动节点），后端会自动忽略并打警告；需要校验 Host 请用 `host` 字段。
+  注意设置 `host` 后，客户端发送的 Host 必须与之一致，否则返回 404。
+- 只要写了 `extra`，xray 只认 `extra` 里的参数，外层除 `host`/`path`/`mode` 以外的参数都会被忽略。
+- **flow**：Vision（`xtls-rprx-vision`）只能用在 raw TCP + TLS/REALITY，或开启了 VLESS 加密的节点。
+  xhttp/ws/grpc 等节点面板填了 Vision 时后端会自动忽略（v1.0.62 之前会拒绝所有 TCP 请求）。
+- **VLESS 加密**：XBoard 中 `decryption`/`encryption` 直接填 `xray vlessenc` 生成的完整字符串即可。
+  开启加密后 `EnableFallback` 会被忽略（xray 不支持两者同时使用，之前会导致节点无法启动）。
+- **REALITY 非 443 端口**：xray 会打印 `REALITY: Listening on non-443 ports ...` 警告，仅为提示，不影响使用。
+  `tls_settings.server_port` 是 REALITY 目标网站（dest）的端口，一般为 443，不是节点监听端口。
 - **XHTTP 走 CDN**：节点看到的来源是 CDN 节点 IP，在线 IP、设备限制和 `v2bx online` 都会失真。
   在节点配置里声明 CDN 会带上的请求头，xhttp/ws/httpupgrade/grpc 就会改用 `X-Forwarded-For` 里的真实 IP：
 

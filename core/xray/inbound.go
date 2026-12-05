@@ -13,6 +13,7 @@ import (
 	"github.com/InazumaV/V2bX/api/panel"
 	"github.com/InazumaV/V2bX/conf"
 	"github.com/goccy/go-json"
+	log "github.com/sirupsen/logrus"
 	"github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
 	coreConf "github.com/xtls/xray-core/infra/conf"
@@ -27,6 +28,11 @@ func buildInbound(option *conf.Options, nodeInfo *panel.NodeInfo, tag string) (*
 	case "vmess", "vless":
 		err = buildV2ray(option, nodeInfo, in)
 		network = nodeInfo.VAllss.Network
+		if nodeInfo.Type == "vless" {
+			if _, dropped := resolveVlessFlow(nodeInfo); dropped {
+				log.WithField("tag", tag).Warnf("flow %q is ignored: Vision only works on raw TCP with TLS/REALITY or with VLESS encryption, not on %q", nodeInfo.VAllss.Flow, network)
+			}
+		}
 	case "trojan":
 		err = buildTrojan(option, nodeInfo, in)
 		if nodeInfo.Trojan.Network != "" {
@@ -224,7 +230,13 @@ func buildV2ray(config *conf.Options, nodeInfo *panel.NodeInfo, inbound *coreCon
 		}
 		//Set vless
 		inbound.Protocol = "vless"
-		if config.XrayOptions.EnableFallback {
+		fallback := config.XrayOptions.EnableFallback
+		if fallback && decryption != "none" {
+			// xray refuses to start a VLESS inbound with both.
+			log.Warn("EnableFallback is ignored: xray can not use fallbacks together with VLESS decryption")
+			fallback = false
+		}
+		if fallback {
 			// Set fallback
 			fallbackConfigs, err := buildVlessFallbacks(config.XrayOptions.FallBackConfigs)
 			if err != nil {
@@ -446,6 +458,7 @@ func normalizeXHTTPValue(v interface{}) interface{} {
 				if arr, ok := t[k].([]interface{}); ok {
 					t[k] = headersArrayToMap(arr)
 				}
+				dropHostHeader(t[k])
 			case "sockopt", "tlssettings", "xhttpsettings", "downloadsettings", "xmux":
 				if _, ok := t[k].([]interface{}); ok {
 					t[k] = map[string]interface{}{}
@@ -460,6 +473,22 @@ func normalizeXHTTPValue(v interface{}) interface{} {
 		return t
 	default:
 		return t
+	}
+}
+
+// dropHostHeader removes Host from xhttp headers: xray refuses to build such a
+// config, so the node would not start. It is not moved to "host" because the
+// server then rejects (404) every client that sends a different Host.
+func dropHostHeader(headers interface{}) {
+	m, ok := headers.(map[string]interface{})
+	if !ok {
+		return
+	}
+	for k := range m {
+		if strings.EqualFold(strings.TrimSpace(k), "host") {
+			log.Warnf("xhttp headers can not contain %q, it is ignored; use the host field of the transport instead", k)
+			delete(m, k)
+		}
 	}
 }
 

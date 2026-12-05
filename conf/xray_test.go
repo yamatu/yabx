@@ -118,3 +118,22 @@ func TestCoreConfigAppliesSidecarFallback(t *testing.T) {
 		t.Fatalf("ResolveOutboundConfigPath() = (%q, %v), want (%q, true)", got, detected, sidecar)
 	}
 }
+
+func TestCoreConfigConnIdleDefaultsAndOverride(t *testing.T) {
+	var c CoreConfig
+	if err := json.Unmarshal([]byte(`{"Type":"xray"}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.XrayConfig.ConnectionConfig.ConnIdle; got != 300 {
+		t.Fatalf("default connIdle = %d, want 300", got)
+	}
+
+	c = CoreConfig{}
+	if err := json.Unmarshal([]byte(`{"Type":"xray","XrayConnectionConfig":{"connIdle":600}}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	cc := c.XrayConfig.ConnectionConfig
+	if cc.ConnIdle != 600 || cc.Handshake != 4 || cc.DownlinkOnly != 4 {
+		t.Fatalf("connection config = %+v, want connIdle 600 with the other defaults kept", *cc)
+	}
+}
