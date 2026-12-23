@@ -12,6 +12,7 @@ import (
 
 	"github.com/InazumaV/V2bX/common/loghook"
 	"github.com/InazumaV/V2bX/common/startlock"
+	"github.com/InazumaV/V2bX/common/urconfig"
 	"github.com/InazumaV/V2bX/conf"
 	vCore "github.com/InazumaV/V2bX/core"
 	"github.com/InazumaV/V2bX/limiter"
@@ -136,6 +137,7 @@ func runServer() error {
 	defer startOnlineSnapshots(config)()
 	xdns := os.Getenv("XRAY_DNS_PATH")
 	sdns := os.Getenv("SING_DNS_PATH")
+	urPaths := urconfig.Paths("")
 	if watch {
 		err = c.Watch(config, xdns, sdns, func() {
 			nodes.Close()
@@ -162,7 +164,7 @@ func runServer() error {
 			}
 			log.Info("Nodes restarted")
 			debug.FreeOSMemory()
-		})
+		}, urPaths.Bindings, urPaths.Runtime)
 		if err != nil {
 			return fmt.Errorf("start watch failed: %w", err)
 		}

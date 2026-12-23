@@ -221,6 +221,26 @@ the acme.sh cron job. For V2bX nodes, set `CertMode` to `file` and use the defau
 - 已支持通过 `/alive` + `/alivelist` 同步在线 IP，用于跨节点在线 IP 限制。
 - XBoard 的在线/流量统计由队列异步入库，请确保队列在运行：`php artisan queue:work --queue=online_sync,traffic_fetch,stat,default --tries=1`。
 
+### 家宽出口代理（URnetwork · 仅 Xray 节点）
+
+内置 `v2bx-ur` 纯 Go 伴生网关（独立进程 `v2bx-ur.service`，单免费 URnetwork 账号非托管客户端，同时兼容单进程与多进程模式），可将任意 Xray 节点的出站流量绑定到多国真实住宅家宽出口：
+
+- 执行 `v2bx` 进入主菜单选择 **`18. 家宽出口代理管理(URnetwork / 仅 Xray)`**，或直接运行 `v2bx ur`。
+- **完整流程**：初始化 URnetwork 账号（API Key / Auth Code）→ 枚举并并发探活（IPPure + ip-api 双库诚实区分真家宽 / 运营商 / 机房）→ 使用 **V2bX 内置 Xray 内核**验证连通性、延迟与落地 IP（无需外部 `sing-box`）→ 为指定或全部 Xray 节点选择并绑定出口。
+- **两种分流模式（可按节点独立配置）**：
+  - `all`（全局走家宽）：节点全部 TCP 流量经选定家宽或自动故障转移池（`auto-res` / `auto-res-us` 等，fail-closed）出站，保留原有 `route.json` 的安全拦截规则。
+  - `domains`（按域名分流）：仅命中指定域名的流量走家宽，其余保持 VPS 直连以节省每日 30 GiB 免费额度。内置 AI / 流媒体 / 社交支付等多组预设，并支持全局默认及单节点自定义域名规则（`example.com` 后缀、`full:api.example.com` 精确、`keyword:openai` 关键词）。
+- 所有凭据与绑定配置收敛在 `/etc/V2bX/ur/`（权限 `600`），不改写 `/etc/V2bX/config.json`，支持热重载。
+
+```bash
+v2bx ur                      # 打开家宽管理交互菜单
+v2bx ur init --api-key ...   # 初始化非托管 URnetwork 客户端
+v2bx ur probe                # 枚举并发探活并分类写入 /etc/V2bX/ur/lines.json
+v2bx ur test                 # 使用 V2bX 内置 Xray 内核验收全部出口
+v2bx ur bind --node <节点> --line us-1 --mode domains --preset ai
+v2bx ur domains show         # 查看/自定义分流域名
+```
+
 ### 手动安装
 
 [手动安装教程](https://v2bx.v-50.me/v2bx/v2bx-xia-zai-he-an-zhuang/install/manual)

@@ -267,6 +267,9 @@ install_binary() {
   rm -f "$zip_file"
 
   chmod +x "$INSTALL_DIR/$BIN_NAME"
+  if [[ -f "$INSTALL_DIR/v2bx-ur" ]]; then
+    chmod +x "$INSTALL_DIR/v2bx-ur"
+  fi
 }
 
 install_build_tools() {
@@ -348,9 +351,19 @@ install_from_source() {
     export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}"
     go mod download
     go build -v -o "$INSTALL_DIR/$BIN_NAME" -tags "$build_tags" -trimpath -ldflags "-s -w -buildid="
+    if [[ -d "$src_dir/ur-gateway" ]]; then
+      (
+        cd "$src_dir/ur-gateway"
+        go mod download
+        go build -v -o "$INSTALL_DIR/v2bx-ur" -trimpath -ldflags "-s -w -buildid=" .
+      )
+    fi
   )
 
   chmod +x "$INSTALL_DIR/$BIN_NAME"
+  if [[ -f "$INSTALL_DIR/v2bx-ur" ]]; then
+    chmod +x "$INSTALL_DIR/v2bx-ur"
+  fi
 
   if [[ -d "$src_dir/example" ]]; then
     for file in config.json dns.json route.json custom_outbound.json custom_inbound.json config_xhttp_reality.json config_naive.json config_hysteria2.json geoip.dat geosite.dat; do
@@ -736,6 +749,10 @@ install_manager_scripts() {
   chmod +x "$acme_target"
   ln -s "$INSTALL_DIR/$BIN_NAME" "$core_cmd_target"
   ln -s "$INSTALL_DIR/$BIN_NAME" "$core_bin_link"
+  rm -f /usr/bin/v2bx-ur
+  if [[ -x "$INSTALL_DIR/v2bx-ur" ]]; then
+    ln -s "$INSTALL_DIR/v2bx-ur" /usr/bin/v2bx-ur
+  fi
 }
 
 install_service() {
@@ -787,6 +804,33 @@ Type=simple
 User=root
 WorkingDirectory=/usr/local/V2bX
 ExecStart=/usr/local/V2bX/V2bX server -c /etc/V2bX/nodes/%i.json
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=51200
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+  # Companion URnetwork residential exit gateway service (installed, enabled
+  # only when the user configures URnetwork via `v2bx ur`).
+  local ur_service_file="${UR_SERVICE_FILE:-$(dirname "$SERVICE_FILE")/v2bx-ur.service}"
+  cat > "$ur_service_file" <<'EOF'
+[Unit]
+Description=V2bX URnetwork Residential Exit Gateway
+Documentation=https://github.com/yamatu/yabx
+After=network-online.target nss-lookup.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/usr/local/V2bX
+Environment=V2BX_UR_DIR=/etc/V2bX/ur
+ExecStart=/usr/local/V2bX/v2bx-ur serve --dir /etc/V2bX/ur
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5s
 LimitNOFILE=51200

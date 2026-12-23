@@ -59,6 +59,13 @@ jobs:
       - name: Test
         run: go test -tags "xray sing with_reality_server with_quic with_grpc with_utls with_wireguard with_acme" ./...
 
+      - name: Test ur-gateway
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          cd ur-gateway
+          go test ./...
+
   race:
     name: Test with the race detector
     runs-on: ubuntu-24.04

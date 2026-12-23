@@ -15,6 +15,11 @@ ACME_CF_SCRIPT="${INSTALL_DIR}/acme_cf.sh"
 NODES_DIR="${CONFIG_DIR}/nodes"
 INSTANCE_PREFIX="v2bx@"
 INSTANCE_TEMPLATE_FILE="/etc/systemd/system/v2bx@.service"
+# URnetwork residential exit proxy companion gateway (Xray nodes).
+UR_BIN_PATH="${INSTALL_DIR}/v2bx-ur"
+UR_DIR="${CONFIG_DIR}/ur"
+UR_SERVICE_NAME="v2bx-ur"
+UR_SERVICE_FILE="/etc/systemd/system/v2bx-ur.service"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -135,6 +140,12 @@ show_status_line() {
   done < <(core_version_lines)
   if [[ -n "$versions" ]]; then
     echo -e "内核版本: ${versions}"
+  fi
+
+  if ur_is_running; then
+    echo -e "家宽网关: ${GREEN}运行中${PLAIN} (v2bx-ur)"
+  elif [[ -x "$UR_BIN_PATH" ]] && [[ -f "$UR_DIR/bindings.json" ]]; then
+    echo -e "家宽网关: ${YELLOW}未运行${PLAIN} (执行 v2bx ur start 启动)"
   fi
 }
 
@@ -919,17 +930,616 @@ uninstall_v2bx() {
     [[ -z "$name" ]] && continue
     systemctl disable --now "${INSTANCE_PREFIX}${name}" >/dev/null 2>&1 || true
   done < <(instance_names)
+  systemctl stop "$UR_SERVICE_NAME" >/dev/null 2>&1 || true
+  systemctl disable "$UR_SERVICE_NAME" >/dev/null 2>&1 || true
   systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
   systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/V2bX.service "$INSTANCE_TEMPLATE_FILE"
+  rm -f /etc/systemd/system/V2bX.service "$INSTANCE_TEMPLATE_FILE" "$UR_SERVICE_FILE"
   systemctl reset-failed "${INSTANCE_PREFIX}*" >/dev/null 2>&1 || true
   rm -rf "$CONFIG_DIR"
   rm -rf "$INSTALL_DIR"
-  rm -f /usr/bin/v2bx /usr/bin/V2bX /usr/bin/v2bx-bin
+  rm -f /usr/bin/v2bx /usr/bin/V2bX /usr/bin/v2bx-bin /usr/bin/v2bx-ur
   systemctl daemon-reload >/dev/null 2>&1 || true
   systemctl reset-failed >/dev/null 2>&1 || true
 
   info "卸载完成"
+}
+
+# ------------------------------------------------------- URnetwork residential
+
+ur_is_installed() {
+  [[ -x "$UR_BIN_PATH" ]]
+}
+
+ur_is_running() {
+  has_cmd systemctl && systemctl is-active --quiet "$UR_SERVICE_NAME"
+}
+
+ur_is_enabled() {
+  has_cmd systemctl && systemctl is-enabled --quiet "$UR_SERVICE_NAME"
+}
+
+ensure_ur_installed() {
+  if ! ur_is_installed; then
+    error "未检测到家宽伴生网关: $UR_BIN_PATH"
+    error "请先执行 v2bx update 重新安装/编译（会一并安装 v2bx-ur）"
+    return 1
+  fi
+  return 0
+}
+
+run_ur_binary() {
+  if ! ensure_ur_installed; then
+    return 1
+  fi
+  V2BX_UR_DIR="$UR_DIR" "$UR_BIN_PATH" "$@"
+}
+
+ensure_ur_service_file() {
+  if ! has_cmd systemctl; then
+    error "当前系统没有 systemd，无法管理 ${UR_SERVICE_NAME}.service"
+    return 1
+  fi
+  if [[ -f "$UR_SERVICE_FILE" ]]; then
+    return 0
+  fi
+  cat > "$UR_SERVICE_FILE" <<EOF
+[Unit]
+Description=V2bX URnetwork Residential Exit Gateway
+Documentation=https://github.com/${REPO_OWNER}/${REPO_NAME}
+After=network-online.target nss-lookup.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=${INSTALL_DIR}
+Environment=V2BX_UR_DIR=${UR_DIR}
+ExecStart=${UR_BIN_PATH} serve --dir ${UR_DIR}
+ExecReload=/bin/kill -HUP \$MAINPID
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=51200
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload >/dev/null 2>&1 || true
+}
+
+ur_service_control() {
+  local action="$1"
+  if ! ensure_ur_installed; then
+    return 1
+  fi
+  if ! has_cmd systemctl; then
+    error "当前系统没有 systemd"
+    return 1
+  fi
+  case "$action" in
+    start)
+      ensure_ur_service_file || return 1
+      if [[ ! -f "$UR_DIR/client.jwt" ]]; then
+        error "未找到 $UR_DIR/client.jwt，请先初始化 URnetwork 账号"
+        return 1
+      fi
+      systemctl start "$UR_SERVICE_NAME" || { error "启动 ${UR_SERVICE_NAME} 失败"; return 1; }
+      sleep 1
+      if ur_is_running; then
+        info "家宽网关 ${UR_SERVICE_NAME} 已启动"
+      else
+        error "家宽网关启动后未运行，查看: v2bx ur log"
+        return 1
+      fi
+      ;;
+    stop)
+      systemctl stop "$UR_SERVICE_NAME" || { error "停止 ${UR_SERVICE_NAME} 失败"; return 1; }
+      info "家宽网关 ${UR_SERVICE_NAME} 已停止"
+      ;;
+    restart)
+      ensure_ur_service_file || return 1
+      systemctl restart "$UR_SERVICE_NAME" || { error "重启 ${UR_SERVICE_NAME} 失败"; return 1; }
+      sleep 1
+      if ur_is_running; then
+        info "家宽网关 ${UR_SERVICE_NAME} 已重启"
+      else
+        error "家宽网关重启后未运行，查看: v2bx ur log"
+        return 1
+      fi
+      ;;
+    status)
+      systemctl status "$UR_SERVICE_NAME" --no-pager -l
+      ;;
+    log)
+      journalctl -u "${UR_SERVICE_NAME}.service" -e --no-pager -f
+      ;;
+    enable)
+      ensure_ur_service_file || return 1
+      systemctl enable "$UR_SERVICE_NAME" >/dev/null 2>&1 || { error "设置开机自启失败"; return 1; }
+      info "已设置 ${UR_SERVICE_NAME} 开机自启"
+      ;;
+    disable)
+      systemctl disable "$UR_SERVICE_NAME" >/dev/null 2>&1 || { error "取消开机自启失败"; return 1; }
+      info "已取消 ${UR_SERVICE_NAME} 开机自启"
+      ;;
+    *)
+      error "未知操作: $action"
+      return 1
+      ;;
+  esac
+}
+
+ur_apply_v2bx_reload() {
+  local ans
+  if multi_mode; then
+    read -r -p "配置已写入 ${UR_DIR}/bindings.json，是否立即重启所有多进程实例使其生效？[Y/n]: " ans
+    if [[ -z "$ans" || "$ans" =~ ^[Yy]$ ]]; then
+      foreach_instance restart
+    fi
+    return 0
+  fi
+  if is_running; then
+    read -r -p "配置已写入 ${UR_DIR}/bindings.json，是否立即重启 V2bX 使其生效？[Y/n]: " ans
+    if [[ -z "$ans" || "$ans" =~ ^[Yy]$ ]]; then
+      restart_service
+    else
+      info "若开启了配置热重载，V2bX 会在几秒内自动应用新绑定"
+    fi
+  fi
+}
+
+ur_init_interactive() {
+  if ! ensure_ur_installed; then
+    return 1
+  fi
+  mkdir -p "$UR_DIR"
+  chmod 700 "$UR_DIR" 2>/dev/null || true
+  echo "URnetwork 账号初始化（创建非托管客户端，不占用免费版 1 条 hosted proxy 槽位）"
+  echo "1. 使用 API Key (在 https://ur.io/app/account/settings 获取)"
+  echo "2. 使用一次性 Auth Code"
+  echo "0. 返回"
+  local choice key code force_flag="" ans
+  read -r -p "请选择 [0-2]: " choice
+  if [[ -f "$UR_DIR/client.jwt" && ( "$choice" == "1" || "$choice" == "2" ) ]]; then
+    read -r -p "检测到已有 client.jwt，是否强制重新生成？[y/N]: " ans
+    [[ "$ans" =~ ^[Yy]$ ]] && force_flag="--force"
+  fi
+  case "$choice" in
+    1)
+      read -r -s -p "请输入 URnetwork API Key (输入不回显): " key
+      echo
+      if [[ -z "$key" ]]; then
+        warn "未输入 API Key"
+        return 1
+      fi
+      run_ur_binary init --dir "$UR_DIR" --api-key "$key" $force_flag
+      ;;
+    2)
+      read -r -p "请输入一次性 Auth Code: " code
+      if [[ -z "$code" ]]; then
+        warn "未输入 Auth Code"
+        return 1
+      fi
+      run_ur_binary init --dir "$UR_DIR" --auth-code "$code" $force_flag
+      ;;
+    0) return 0 ;;
+    *) warn "请输入 0-2"; return 1 ;;
+  esac
+}
+
+ur_probe_interactive() {
+  if ! ensure_ur_installed; then
+    return 1
+  fi
+  if [[ ! -f "$UR_DIR/client.jwt" ]]; then
+    warn "尚未初始化 URnetwork 账号，请先执行初始化"
+    return 1
+  fi
+  local countries batch timeout ans
+  read -r -p "请输入要探测的国家代码(ISO-2, 逗号分隔) [默认 US,HK,SG,JP,KR,GB,DE,FR,NL,CA,TR]: " countries
+  [[ -z "$countries" ]] && countries="US,HK,SG,JP,KR,GB,DE,FR,NL,CA,TR"
+  read -r -p "每批并发探测数 [默认 25]: " batch
+  [[ -z "$batch" ]] && batch="25"
+  read -r -p "单节点超时时间 [默认 14s]: " timeout
+  [[ -z "$timeout" ]] && timeout="14s"
+
+  info "开始枚举并探测出口（自动结合 IPPure + ip-api 诚实区分真家宽/运营商/机房）..."
+  if ! run_ur_binary probe --dir "$UR_DIR" --countries "$countries" --batch "$batch" --timeout "$timeout"; then
+    error "探测失败"
+    return 1
+  fi
+
+  if ! ur_is_running; then
+    read -r -p "是否立即启动家宽网关 (v2bx-ur) 并设为开机自启？[Y/n]: " ans
+    if [[ -z "$ans" || "$ans" =~ ^[Yy]$ ]]; then
+      ur_service_control enable || true
+      ur_service_control start || true
+    fi
+  fi
+
+  if ur_is_running; then
+    read -r -p "是否立即使用 V2bX 内置 Xray 内核验收全部出口连通性？[Y/n]: " ans
+    if [[ -z "$ans" || "$ans" =~ ^[Yy]$ ]]; then
+      run_core_binary ur test -c "$CONFIG_FILE" --ur-dir "$UR_DIR"
+    fi
+  fi
+}
+
+ur_test_interactive() {
+  if ! ensure_installed; then
+    return 1
+  fi
+  if ! ur_is_running; then
+    warn "家宽网关 v2bx-ur 当前未运行，正在尝试启动..."
+    ur_service_control start || return 1
+  fi
+  echo "使用 V2bX 内置 Xray 内核测试出口（不依赖外部 sing-box）："
+  echo "1. 测试全部出口（保留全部记录）"
+  echo "2. 测试全部出口并自动清理失效出口 (--prune)"
+  echo "3. 仅测试真家宽出口 (--kind res)"
+  echo "4. 测试指定单个出口 ID 或优选池 (如 us-1 / auto-res)"
+  echo "0. 返回"
+  local num lid
+  read -r -p "请选择 [0-4]: " num
+  case "$num" in
+    1) run_core_binary ur test -c "$CONFIG_FILE" --ur-dir "$UR_DIR" ;;
+    2) run_core_binary ur test -c "$CONFIG_FILE" --ur-dir "$UR_DIR" --prune ;;
+    3) run_core_binary ur test -c "$CONFIG_FILE" --ur-dir "$UR_DIR" --kind res ;;
+    4)
+      read -r -p "请输入出口 ID (如 us-1 / auto-res / auto-res-us): " lid
+      [[ -z "$lid" ]] && { warn "未输入出口 ID"; return 1; }
+      run_core_binary ur test -c "$CONFIG_FILE" --ur-dir "$UR_DIR" --line "$lid"
+      ;;
+    0) return 0 ;;
+    *) warn "请输入 0-4" ;;
+  esac
+}
+
+ur_pick_xray_node() {
+  local allow_all="${1:-0}"
+  local rows=() tags=() line idx tag proto nid enabled lid mode dcnt desc
+  while IFS=$'\t' read -r idx tag proto nid enabled lid mode dcnt desc; do
+    [[ -z "$tag" ]] && continue
+    rows+=("$idx|$tag|$proto|$nid|$enabled|$lid|$mode|$dcnt|$desc")
+    tags+=("$tag")
+  done < <(run_core_binary ur nodes -c "$CONFIG_FILE" --ur-dir "$UR_DIR" --plain 2>/dev/null)
+
+  if [[ ${#tags[@]} -eq 0 ]]; then
+    error "未在 $CONFIG_FILE 中找到任何 Xray 节点" >&2
+    return 1
+  fi
+
+  echo "已配置的 Xray 节点列表:" >&2
+  local i status_text
+  for i in "${!rows[@]}"; do
+    IFS='|' read -r idx tag proto nid enabled lid mode dcnt desc <<< "${rows[$i]}"
+    if [[ "$enabled" == "1" ]]; then
+      if [[ "$mode" == "domains" ]]; then
+        status_text="${GREEN}家宽 ${lid} [域名分流:${dcnt}条]${PLAIN} (${desc})"
+      else
+        status_text="${GREEN}家宽 ${lid} [全局]${PLAIN} (${desc})"
+      fi
+    else
+      status_text="${YELLOW}直连${PLAIN}"
+    fi
+    printf "  %2d) %-26s [%-11s #%s]  %b\n" "$((i + 1))" "$tag" "$proto" "$nid" "$status_text" >&2
+  done
+  if [[ "$allow_all" == "1" ]]; then
+    echo "   a) 全部 Xray 节点" >&2
+  fi
+  echo "   0) 返回" >&2
+
+  local choice
+  read -r -p "请选择节点编号: " choice
+  if [[ "$choice" == "0" || -z "$choice" ]]; then
+    return 2
+  fi
+  if [[ "$allow_all" == "1" && ( "$choice" == "a" || "$choice" == "A" ) ]]; then
+    echo "all"
+    return 0
+  fi
+  if [[ ! "$choice" =~ ^[0-9]+$ ]] || ((choice < 1 || choice > ${#tags[@]})); then
+    error "无效的节点编号" >&2
+    return 1
+  fi
+  echo "${tags[$((choice - 1))]}"
+}
+
+ur_pick_preset_key() {
+  echo "内置分流域名预设:" >&2
+  run_core_binary ur domains presets --ur-dir "$UR_DIR" >&2
+  local pchoice
+  read -r -p "请选择预设编号 [1-5，默认 5]: " pchoice
+  case "${pchoice:-5}" in
+    1) echo "ai" ;;
+    2) echo "streaming" ;;
+    3) echo "social-finance" ;;
+    4) echo "ai+streaming" ;;
+    5) echo "all-preset" ;;
+    *) warn "无效编号，使用默认 all-preset" >&2; echo "all-preset" ;;
+  esac
+}
+
+ur_bind_interactive() {
+  if ! ensure_installed; then
+    return 1
+  fi
+  local node_tag rc=0
+  node_tag="$(ur_pick_xray_node 1)" || rc=$?
+  [[ "$rc" -eq 2 ]] && return 0
+  [[ "$rc" -ne 0 || -z "$node_tag" ]] && return 1
+
+  echo
+  echo "已选节点: ${node_tag}"
+  echo "1. 绑定 / 切换家宽出口"
+  echo "2. 关闭家宽，恢复 VPS 直连"
+  echo "0. 返回"
+  local act
+  read -r -p "请选择操作 [0-2]: " act
+  case "$act" in
+    0) return 0 ;;
+    2)
+      run_core_binary ur unbind -c "$CONFIG_FILE" --ur-dir "$UR_DIR" --node "$node_tag" || return 1
+      ur_apply_v2bx_reload
+      return 0
+      ;;
+    1) ;;
+    *) warn "请输入 0-2"; return 1 ;;
+  esac
+
+  echo
+  echo "选择要展示的出口范围:"
+  echo "1. 仅真家宽 + 自动故障转移优选池 (推荐)"
+  echo "2. 全部出口 (真家宽 + 运营商 + 机房 + 优选池)"
+  echo "3. 仅已通过 Xray 内核验收的出口"
+  local filt filter_args=()
+  read -r -p "请选择 [1-3，默认 1]: " filt
+  case "${filt:-1}" in
+    1) filter_args=(--kind res --with-pools) ;;
+    2) filter_args=(--kind all --with-pools) ;;
+    3) filter_args=(--verified-only --with-pools) ;;
+    *) filter_args=(--kind res --with-pools) ;;
+  esac
+
+  local exit_ids=() line_rows=() idx lid klabel cc fraud lat ver ip name
+  while IFS=$'\t' read -r idx lid klabel cc fraud lat ver ip name; do
+    [[ -z "$lid" ]] && continue
+    exit_ids+=("$lid")
+    line_rows+=("$idx|$lid|$klabel|$cc|$fraud|$lat|$ver|$ip|$name")
+  done < <(run_core_binary ur lines --ur-dir "$UR_DIR" "${filter_args[@]}" --plain 2>/dev/null)
+
+  if [[ ${#exit_ids[@]} -eq 0 ]]; then
+    warn "没有符合条件的出口，请先执行「枚举并探测多国出口」或切换为显示全部出口"
+    return 1
+  fi
+
+  echo
+  printf "  %3s  %-12s %-6s %-4s %-6s %-7s %-11s %-15s %s\n" "#" "ID" "类型" "国家" "欺诈分" "延迟" "验收" "出口IP" "名称"
+  local i
+  for i in "${!line_rows[@]}"; do
+    IFS='|' read -r idx lid klabel cc fraud lat ver ip name <<< "${line_rows[$i]}"
+    printf "  %3d  %-12s %-6s %-4s %-6s %-7s %-11s %-15s %s\n" \
+      "$((i + 1))" "$lid" "$klabel" "$cc" "$fraud" "$lat" "$ver" "$ip" "$name"
+  done
+  echo "    0  取消返回"
+
+  local pick selected_line
+  read -r -p "请输入要绑定的出口编号: " pick
+  if [[ "$pick" == "0" || -z "$pick" ]]; then
+    return 0
+  fi
+  if [[ ! "$pick" =~ ^[0-9]+$ ]] || ((pick < 1 || pick > ${#exit_ids[@]})); then
+    error "无效的出口编号"
+    return 1
+  fi
+  selected_line="${exit_ids[$((pick - 1))]}"
+
+  echo
+  echo "选择分流模式:"
+  echo "1. 全局走家宽 (该节点全部 TCP 流量走所选家宽)"
+  echo "2. 按域名分流 (仅命中域名的流量走家宽，其余直连，节省 30GiB/天 额度)"
+  local mode_choice bind_mode="all" preset_arg="" domains_arg="" dom_choice
+  read -r -p "请选择 [1-2，默认 1]: " mode_choice
+  if [[ "$mode_choice" == "2" ]]; then
+    bind_mode="domains"
+    echo
+    echo "配置该节点的分流域名:"
+    echo "1. 继承全局默认分流域名 (可随时在菜单 7 统一修改)"
+    echo "2. 选择内置域名预设"
+    echo "3. 手动输入自定义域名 (逗号分隔，支持 example.com, full:a.b, keyword:foo)"
+    echo "4. 内置预设 + 追加自定义域名"
+    read -r -p "请选择 [1-4，默认 1]: " dom_choice
+    case "${dom_choice:-1}" in
+      1) ;;
+      2) preset_arg="$(ur_pick_preset_key)" ;;
+      3)
+        read -r -p "请输入自定义域名(逗号分隔): " domains_arg
+        if [[ -z "$domains_arg" ]]; then
+          warn "未输入域名，将继承全局默认分流域名"
+        fi
+        ;;
+      4)
+        preset_arg="$(ur_pick_preset_key)"
+        read -r -p "请输入追加的自定义域名(逗号分隔): " domains_arg
+        ;;
+      *) ;;
+    esac
+  fi
+
+  local ans fail_closed="true" block_quic="true" block_udp=""
+  read -r -p "开启 fail-closed (家宽不可用时阻断，不回落 VPS IP)？[Y/n]: " ans
+  [[ "$ans" =~ ^[Nn]$ ]] && fail_closed="false"
+  read -r -p "自动拦截 UDP/443 (QUIC 回退 TCP，推荐)？[Y/n]: " ans
+  [[ "$ans" =~ ^[Nn]$ ]] && block_quic="false"
+  if [[ "$bind_mode" == "all" ]]; then
+    read -r -p "全局模式下拦截其他非 TCP/UDP 流量防止泄漏 VPS IP？[Y/n]: " ans
+    if [[ "$ans" =~ ^[Nn]$ ]]; then
+      block_udp="false"
+    else
+      block_udp="true"
+    fi
+  fi
+
+  local bind_cmd=(ur bind -c "$CONFIG_FILE" --ur-dir "$UR_DIR" --node "$node_tag" --line "$selected_line" --mode "$bind_mode" --fail-closed="$fail_closed" --block-quic="$block_quic")
+  [[ -n "$preset_arg" ]] && bind_cmd+=(--preset "$preset_arg")
+  [[ -n "$domains_arg" ]] && bind_cmd+=(--domains "$domains_arg")
+  [[ -n "$block_udp" ]] && bind_cmd+=(--block-udp="$block_udp")
+
+  run_core_binary "${bind_cmd[@]}" || return 1
+
+  if ur_is_installed && ! ur_is_running; then
+    read -r -p "家宽网关 v2bx-ur 尚未启动，是否立即启动并设为开机自启？[Y/n]: " ans
+    if [[ -z "$ans" || "$ans" =~ ^[Yy]$ ]]; then
+      ur_service_control enable || true
+      ur_service_control start || true
+    fi
+  fi
+
+  ur_apply_v2bx_reload
+}
+
+ur_domains_interactive() {
+  if ! ensure_installed; then
+    return 1
+  fi
+  echo "自定义分流域名配置:"
+  echo "1. 编辑全局默认分流域名"
+  echo "2. 编辑指定 Xray 节点的专属分流域名"
+  echo "0. 返回"
+  local scope_choice node_arg=() rc=0 picked
+  read -r -p "请选择 [0-2]: " scope_choice
+  case "$scope_choice" in
+    0) return 0 ;;
+    1) ;;
+    2)
+      picked="$(ur_pick_xray_node 0)" || rc=$?
+      [[ "$rc" -eq 2 ]] && return 0
+      [[ "$rc" -ne 0 || -z "$picked" ]] && return 1
+      node_arg=(--node "$picked")
+      ;;
+    *) warn "请输入 0-2"; return 1 ;;
+  esac
+
+  echo
+  run_core_binary ur domains show --ur-dir "$UR_DIR" "${node_arg[@]}" || return 1
+  echo
+  echo "请选择操作:"
+  echo "1. 套用内置预设 (AI / 流媒体 / 社交支付 / AI+流媒体 / 全部)"
+  echo "2. 添加域名 (支持逗号分隔，如 example.com,full:api.foo.com,keyword:bar)"
+  echo "3. 删除指定域名"
+  echo "4. 完整替换为新的自定义域名列表"
+  echo "5. 重置 (单节点恢复继承全局 / 全局恢复内置默认)"
+  echo "0. 返回"
+  local act input pkey
+  read -r -p "请选择 [0-5]: " act
+  case "$act" in
+    0) return 0 ;;
+    1)
+      pkey="$(ur_pick_preset_key)"
+      run_core_binary ur domains preset --ur-dir "$UR_DIR" "${node_arg[@]}" --preset "$pkey" || return 1
+      ;;
+    2)
+      read -r -p "请输入要添加的域名(逗号分隔): " input
+      run_core_binary ur domains add --ur-dir "$UR_DIR" "${node_arg[@]}" --domains "$input" || return 1
+      ;;
+    3)
+      read -r -p "请输入要删除的域名(逗号分隔): " input
+      run_core_binary ur domains remove --ur-dir "$UR_DIR" "${node_arg[@]}" --domains "$input" || return 1
+      ;;
+    4)
+      read -r -p "请输入完整的新域名列表(逗号分隔): " input
+      run_core_binary ur domains set --ur-dir "$UR_DIR" "${node_arg[@]}" --domains "$input" || return 1
+      ;;
+    5)
+      run_core_binary ur domains reset --ur-dir "$UR_DIR" "${node_arg[@]}" || return 1
+      ;;
+    *) warn "请输入 0-5"; return 1 ;;
+  esac
+  ur_apply_v2bx_reload
+}
+
+ur_test_node_interactive() {
+  if ! ensure_installed; then
+    return 1
+  fi
+  local node_tag rc=0
+  node_tag="$(ur_pick_xray_node 0)" || rc=$?
+  [[ "$rc" -eq 2 ]] && return 0
+  [[ "$rc" -ne 0 || -z "$node_tag" ]] && return 1
+  run_core_binary ur test -c "$CONFIG_FILE" --ur-dir "$UR_DIR" --node "$node_tag"
+}
+
+ur_service_menu() {
+  echo "家宽网关服务管理 (${UR_SERVICE_NAME})"
+  echo "1. 启动"
+  echo "2. 停止"
+  echo "3. 重启"
+  echo "4. 状态"
+  echo "5. 查看日志 (Ctrl+C 退出)"
+  echo "6. 开启 / 取消开机自启"
+  echo "0. 返回"
+  local num
+  read -r -p "请选择 [0-6]: " num
+  case "$num" in
+    1) ur_service_control start ;;
+    2) ur_service_control stop ;;
+    3) ur_service_control restart ;;
+    4) ur_service_control status ;;
+    5) ur_service_control log ;;
+    6)
+      if ur_is_enabled; then
+        ur_service_control disable
+      else
+        ur_service_control enable
+      fi
+      ;;
+    0) return 0 ;;
+    *) warn "请输入 0-6" ;;
+  esac
+}
+
+show_ur_menu() {
+  local num
+  while true; do
+    if [[ -t 1 ]] && has_cmd clear; then
+      clear
+    fi
+    cat <<'UREOF'
+V2bX 家宽出口代理管理 (URnetwork · 仅支持 Xray 节点)
+----------------------------------------
+1. 查看家宽状态与 Xray 节点绑定总览
+2. 初始化 / 更换 URnetwork 账号 (API Key / Auth Code)
+3. 枚举并探测多国出口 (双库识别真家宽 / 运营商 / 机房)
+4. 查看已探测出口列表
+5. 使用 V2bX 内置 Xray 内核测试出口 (204 延迟 + 落地 IP)
+6. 为 Xray 节点绑定 / 切换 / 关闭家宽出口 (支持全局或域名分流)
+7. 自定义分流域名配置 (全局默认 / 单节点专属)
+8. 测试指定已绑定 Xray 节点的实际出口效果
+9. 家宽网关服务管理 (启动 / 停止 / 重启 / 日志 / 自启)
+0. 返回主菜单
+----------------------------------------
+UREOF
+    if is_installed; then
+      run_core_binary ur status -c "$CONFIG_FILE" --ur-dir "$UR_DIR" 2>/dev/null || true
+      echo "----------------------------------------"
+    fi
+    read -r -p "请输入选择 [0-9]: " num
+    case "$num" in
+      1) run_core_binary ur status -c "$CONFIG_FILE" --ur-dir "$UR_DIR"; pause_back ;;
+      2) ur_init_interactive; pause_back ;;
+      3) ur_probe_interactive; pause_back ;;
+      4) run_core_binary ur lines --ur-dir "$UR_DIR" --with-pools; pause_back ;;
+      5) ur_test_interactive; pause_back ;;
+      6) ur_bind_interactive; pause_back ;;
+      7) ur_domains_interactive; pause_back ;;
+      8) ur_test_node_interactive; pause_back ;;
+      9) ur_service_menu; pause_back ;;
+      0) return 0 ;;
+      *) warn "请输入 0-9 的数字"; pause_back ;;
+    esac
+  done
 }
 
 show_usage() {
@@ -944,6 +1554,9 @@ v2bx 命令用法:
   v2bx online [参数]    在线用户/连接数排行(估算设备数): --uid <UID> 查看单个用户, --top 0 显示全部
   v2bx multi [action]  多进程模式: status|migrate|reload|rollback|menu
                        单个实例: start|stop|restart|log|status [节点名]
+  v2bx ur [action]     家宽出口代理管理(URnetwork, 仅 Xray):
+                       menu|status|init|probe|lines|nodes|bind|unbind|domains|test
+                       网关服务: start|stop|restart|log|enable|disable
   v2bx config          编辑 /etc/V2bX/config.json
   v2bx generate        配置向导生成 config.json
   v2bx acme [action]   Cloudflare DNS cert setup/issue/renew/status/edit
@@ -981,7 +1594,8 @@ V2bX 管理菜单
 15. Cloudflare DNS ACME certificate
 16. 多进程模式(每节点独立进程)
 17. 在线用户/连接数排行
-18. 退出
+18. 家宽出口代理管理(URnetwork / 仅 Xray)
+19. 退出
 ----------------------------------------
 EOF
   show_status_line
@@ -990,7 +1604,7 @@ EOF
 menu_loop() {
   while true; do
     show_menu
-    read -r -p "请输入选择 [0-18]: " num
+    read -r -p "请输入选择 [0-19]: " num
     case "$num" in
       0) edit_config; pause_back ;;
       1) run_install_script; pause_back ;;
@@ -1014,8 +1628,9 @@ menu_loop() {
       15) run_acme_manager setup; pause_back ;;
       16) show_multi_menu; pause_back ;;
       17) show_online; pause_back ;;
-      18) exit 0 ;;
-      *) warn "请输入 0-18 的数字"; pause_back ;;
+      18) show_ur_menu; pause_back ;;
+      19) exit 0 ;;
+      *) warn "请输入 0-19 的数字"; pause_back ;;
     esac
   done
 }
@@ -1041,6 +1656,26 @@ main() {
       version) show_version || rc=$? ;;
       xhttp) show_xhttp_help || rc=$? ;;
       naive) show_xhttp_help || rc=$? ;;
+      ur | residential)
+        shift
+        case "${1:-menu}" in
+          menu) show_ur_menu || rc=$? ;;
+          init | probe)
+            local sub="$1"
+            shift
+            run_ur_binary "$sub" --dir "$UR_DIR" "$@" || rc=$?
+            ;;
+          start | stop | restart | log | enable | disable)
+            ur_service_control "$1" || rc=$?
+            ;;
+          status | nodes | lines | bind | unbind | domains | test)
+            run_core_binary ur -c "$CONFIG_FILE" --ur-dir "$UR_DIR" "$@" || rc=$?
+            ;;
+          *)
+            run_core_binary ur --help || rc=$?
+            ;;
+        esac
+        ;;
       multi|instances)
         case "${2:-status}" in
           status | list) show_instances_status || rc=$? ;;

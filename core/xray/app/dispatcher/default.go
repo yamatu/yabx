@@ -504,7 +504,7 @@ func sniffer(ctx context.Context, cReader *cachedReader, metadataOnly bool, netw
 
 func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.Link, destination net.Destination, l *limiter.Limiter, protocol string) {
 	sessionInbound := session.InboundFromContext(ctx)
-	if blocksQUIC(sessionInbound.Tag, destination) {
+	if blocksQUIC(sessionInbound.Tag, destination) || blocksResidentialQUIC(sessionInbound.Tag, destination) {
 		errors.LogInfo(ctx, "QUIC (UDP/443) to ", destination, " is blocked on ", sessionInbound.Tag, ", the client falls back to TCP")
 		common.Close(link.Writer)
 		common.Interrupt(link.Reader)
@@ -607,6 +607,37 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.
 				errors.LogErrorInner(ctx, err, "failed to pick route for ", destination)
 			}
 			errors.LogInfo(ctx, "default route for ", destination)
+		}
+	}
+
+	// Apply node-level URnetwork residential routing unless a forced platform
+	// detour or an explicit security/block route rule already claimed this flow.
+	if isPickRoute != 1 {
+		if resPolicy := GetResidentialPolicy(inTag); resPolicy != nil {
+			if handler == nil || !isBlockedOutboundTag(handler.Tag()) {
+				var curOB *session.Outbound
+				if obs := session.OutboundsFromContext(ctx); len(obs) > 0 {
+					curOB = obs[len(obs)-1]
+				}
+				if shouldRouteResidential(resPolicy, destination, curOB) {
+					if destination.Network == net.Network_UDP {
+						if resPolicy.BlockUDP || (resPolicy.Mode == "domains" && resPolicy.FailClosed) {
+							errors.LogInfo(ctx, "UDP to ", destination, " blocked by residential policy on ", inTag, " (TCP-only exit)")
+							common.Close(link.Writer)
+							common.Interrupt(link.Reader)
+							return
+						}
+					} else if resHandler := d.ohm.GetHandler(resPolicy.OutboundTag); resHandler != nil {
+						handler = resHandler
+						isPickRoute = 2
+					} else if resPolicy.FailClosed {
+						errors.LogWarning(ctx, "residential outbound missing (fail-closed): ", resPolicy.OutboundTag)
+						common.Close(link.Writer)
+						common.Interrupt(link.Reader)
+						return
+					}
+				}
+			}
 		}
 	}
 

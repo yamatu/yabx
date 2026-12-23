@@ -158,6 +158,18 @@ jobs:
           fi
           go build -v -o build_assets/V2bX -tags "xray sing with_reality_server with_quic with_grpc with_utls with_wireguard with_acme" -trimpath -ldflags "-X 'github.com/InazumaV/V2bX/cmd.version=$version' -s -w -buildid= $extra_ldflags"
 
+      - name: Build v2bx-ur companion gateway
+        if: (matrix.goos == 'linux' || matrix.goos == 'darwin' || matrix.goos == 'windows') && (matrix.goarch == 'amd64' || matrix.goarch == 'arm64')
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          cd ur-gateway
+          out="../build_assets/v2bx-ur"
+          if [[ "$GOOS" == "windows" ]]; then
+            out="../build_assets/v2bx-ur.exe"
+          fi
+          go build -v -o "$out" -trimpath -ldflags "-X 'main.version=$version' -s -w -buildid=" .
+
       - name: Build Mips softfloat V2bX
         if: matrix.goarch == 'mips' || matrix.goarch == 'mipsle'
         run: |

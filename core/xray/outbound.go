@@ -2,6 +2,8 @@ package xray
 
 import (
 	"fmt"
+	stdnet "net"
+	"strconv"
 	"strings"
 
 	conf2 "github.com/InazumaV/V2bX/conf"
@@ -9,6 +11,51 @@ import (
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf"
 )
+
+// ResidentialOutboundTag returns the Xray outbound tag used for a node's
+// URnetwork residential SOCKS5 proxy.
+func ResidentialOutboundTag(nodeTag string) string {
+	return "ur-res::" + nodeTag
+}
+
+// BuildResidentialOutbound builds an Xray SOCKS5 outbound pointing at the local
+// v2bx-ur gateway where username selects the exit line or residential pool.
+func BuildResidentialOutbound(socksAddr, lineID, socksPass, tag string) (*core.OutboundHandlerConfig, error) {
+	host, portStr, err := stdnet.SplitHostPort(strings.TrimSpace(socksAddr))
+	if err != nil {
+		return nil, fmt.Errorf("invalid residential socks address %q: %w", socksAddr, err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port <= 0 || port > 65535 {
+		return nil, fmt.Errorf("invalid residential socks port %q", portStr)
+	}
+	server := map[string]any{
+		"address": host,
+		"port":    port,
+	}
+	if strings.TrimSpace(lineID) != "" || socksPass != "" {
+		server["users"] = []map[string]any{
+			{
+				"user":  strings.TrimSpace(lineID),
+				"pass":  socksPass,
+				"level": 0,
+			},
+		}
+	}
+	rawSettings, err := json.Marshal(map[string]any{
+		"servers": []any{server},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal socks settings error: %w", err)
+	}
+	settings := json.RawMessage(rawSettings)
+	obCfg := &conf.OutboundDetourConfig{
+		Protocol: "socks",
+		Tag:      tag,
+		Settings: &settings,
+	}
+	return obCfg.Build()
+}
 
 // BuildOutbound build freedom outbund config for addoutbound
 func buildOutbound(config *conf2.Options, tag string) (*core.OutboundHandlerConfig, error) {

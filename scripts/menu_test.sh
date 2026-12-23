@@ -239,8 +239,23 @@ usage="$(show_usage)"
 check_contains "the usage documents v2bx multi" "$usage" "v2bx multi"
 check_contains "the usage documents the rollback" "$usage" "rollback"
 check_contains "the menu has the online ranking" "$menu" "17. 在线用户/连接数排行"
-check_contains "exit moved to 18" "$menu" "18. 退出"
+check_contains "the menu has the URnetwork residential menu" "$menu" "18. 家宽出口代理管理(URnetwork / 仅 Xray)"
+check_contains "exit moved to 19" "$menu" "19. 退出"
 check_contains "the usage documents v2bx online" "$usage" "v2bx online"
+check_contains "the usage documents v2bx ur" "$usage" "v2bx ur"
+
+echo
+echo "== URnetwork companion service status line =="
+UR_BIN_PATH="$root/install/v2bx-ur"
+UR_DIR="$root/etc/ur"
+UR_SERVICE_NAME="v2bx-ur"
+UR_SERVICE_FILE="$root/v2bx-ur.service"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$UR_BIN_PATH"
+chmod +x "$UR_BIN_PATH"
+FAKE_ACTIVE="V2bX v2bx-ur"
+FAKE_ENABLED="V2bX v2bx-ur"
+status="$(strip_colors "$(show_status_line)")"
+check_contains "running residential gateway is reported" "$status" "家宽网关: 运行中 (v2bx-ur)"
 
 echo
 if [[ "$failures" -eq 0 ]]; then

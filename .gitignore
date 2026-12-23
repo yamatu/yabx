@@ -16,6 +16,7 @@ output/*
 .idea/*
 newV2bX.sh
 V2bX-linux-*
+v2bx-ur-linux-*
 Xray-core-25.12.8/
 
 # Local tooling, caches and build output
